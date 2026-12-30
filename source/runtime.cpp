@@ -679,6 +679,9 @@ void reshade::runtime::on_present()
 
 #if RESHADE_ADDON
 	_is_in_present_call = true;
+
+	if (_app_swapchain_events)
+		invoke_addon_event<addon_event::present>(_graphics_queue, _swapchain, nullptr, nullptr, 0, nullptr);
 #endif
 
 	api::command_list *const cmd_list = _graphics_queue->get_immediate_command_list();

@@ -21,6 +21,11 @@ D3D11DeviceContext::D3D11DeviceContext(D3D11Device *device, ID3D11DeviceContext 
 {
 	assert(_orig != nullptr && _device != nullptr);
 
+	// Luma：和设备上的 GUID 成对。GetPrivateData 取回原始立即上下文。
+	static constexpr GUID kLumaOrigD3D11Context = { 0x1d3a11d1, 0x4c55, 0x4d41, { 0x6f, 0x72, 0x69, 0x67, 0x00, 0x00, 0x00, 0x02 } };
+	ID3D11DeviceContext *const orig_context = _orig;
+	SetPrivateData(kLumaOrigD3D11Context, sizeof(orig_context), &orig_context);
+
 #if RESHADE_ADDON
 	reshade::invoke_addon_event<reshade::addon_event::init_command_list>(this);
 	if (_immediate)

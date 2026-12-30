@@ -901,6 +901,8 @@ static void on_present(command_queue *, swapchain *swapchain, const rect *, cons
 {
 	device *const device = swapchain->get_device();
 	generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+	if (device_data == nullptr)
+		return;
 
 	const std::unique_lock<std::shared_mutex> lock(s_mutex);
 

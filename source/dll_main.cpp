@@ -306,9 +306,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 
 				if (!GetEnvironmentVariableW(L"RESHADE_DISABLE_GRAPHICS_HOOK", nullptr, 0))
 				{
+					// Luma：只包系统 d3d11。DXGI / D3D12 仍走游戏自己的代理，避免翻转链上再长出一套 runtime。
+					const bool hook_d3d11_only = GetEnvironmentVariableW(L"RESHADE_HOOK_D3D11_ONLY", nullptr, 0) != 0;
+
 					// Can optionally hook the graphics entry points exported by NVIDIA Streamline, instead of the system ones, to have ReShade apply before Streamline
 					// This does not work when module is called dxgi.dll though, as Streamline would then load the ReShade module itself again to continue its call chain
-					const bool streamline = !is_d3d && !is_dxgi && config.get("INSTALL", "HookStreamline");
+					const bool streamline = !hook_d3d11_only && !is_d3d && !is_dxgi && config.get("INSTALL", "HookStreamline");
 					if (streamline)
 					{
 						reshade::hooks::register_module(L"sl.interposer.dll");
@@ -319,32 +322,37 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 					// Only register DirectX hooks when module is not called opengl32.dll
 					if ((!is_opengl && !streamline) || config.get("INSTALL", "HookDirectX"))
 					{
-						// Register DirectDraw module in case it was used to load ReShade (but ignore otherwise)
-						if (_wcsicmp(module_name.c_str(), L"ddraw") == 0)
-							reshade::hooks::register_module(get_system_path() / L"ddraw.dll");
+						if (!hook_d3d11_only)
+						{
+							// Register DirectDraw module in case it was used to load ReShade (but ignore otherwise)
+							if (_wcsicmp(module_name.c_str(), L"ddraw") == 0)
+								reshade::hooks::register_module(get_system_path() / L"ddraw.dll");
 
-						reshade::hooks::register_module(get_system_path() / L"d2d1.dll");
-						reshade::hooks::register_module(get_system_path() / L"d3d9.dll");
+							reshade::hooks::register_module(get_system_path() / L"d2d1.dll");
+							reshade::hooks::register_module(get_system_path() / L"d3d9.dll");
 
-						reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_dxgi, L"d3d10.dll"));
-						reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_dxgi, L"d3d10_1.dll"));
+							reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_dxgi, L"d3d10.dll"));
+							reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_dxgi, L"d3d10_1.dll"));
+
+							// On Windows 7 the d3d12on7 module is not in the system path, so register to hook any d3d12.dll loaded instead
+							reshade::hooks::register_module(get_target_path(is_windows7() && _wcsicmp(module_name.c_str(), L"d3d12") != 0 || (!export_module_path.empty() && is_dxgi), L"d3d12.dll"));
+
+							reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_d3d && !is_dxgi, L"dxgi.dll"));
+						}
+
 						reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_dxgi, L"d3d11.dll"));
-
-						// On Windows 7 the d3d12on7 module is not in the system path, so register to hook any d3d12.dll loaded instead
-						reshade::hooks::register_module(get_target_path(is_windows7() && _wcsicmp(module_name.c_str(), L"d3d12") != 0 || (!export_module_path.empty() && is_dxgi), L"d3d12.dll"));
-
-						reshade::hooks::register_module(get_target_path(!export_module_path.empty() && is_d3d && !is_dxgi, L"dxgi.dll"));
 					}
 
 					// Only register OpenGL hooks when module is not called any D3D module name
-					if ((!is_d3d && !is_dxgi && !streamline) || config.get("INSTALL", "HookOpenGL"))
+					if (!hook_d3d11_only && ((!is_d3d && !is_dxgi && !streamline) || config.get("INSTALL", "HookOpenGL")))
 					{
 						reshade::hooks::register_module(get_system_path() / L"opengl32.dll");
 					}
 
 					// Do not register Vulkan hooks, since Vulkan layering mechanism is used instead
 
-					reshade::hooks::register_module(L"openvr_api.dll");
+					if (!hook_d3d11_only)
+						reshade::hooks::register_module(L"openvr_api.dll");
 				}
 			}
 

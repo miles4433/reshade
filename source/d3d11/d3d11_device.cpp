@@ -27,6 +27,11 @@ D3D11Device::D3D11Device(IDXGIAdapter *adapter, IDXGIDevice1 *original_dxgi_devi
 	D3D11Device *const device_proxy = this;
 	_orig->SetPrivateData(__uuidof(D3D11Device), sizeof(device_proxy), &device_proxy);
 
+	// Luma：SetPrivateData 会转到原始设备上。代理和原始设备用这个 GUID 都能取回原始 ID3D11Device。
+	static constexpr GUID kLumaOrigD3D11Device = { 0x1d3a11d1, 0x4c55, 0x4d41, { 0x6f, 0x72, 0x69, 0x67, 0x00, 0x00, 0x00, 0x01 } };
+	ID3D11Device *const orig_device = _orig;
+	SetPrivateData(kLumaOrigD3D11Device, sizeof(orig_device), &orig_device);
+
 #if RESHADE_ADDON
 	reshade::load_addons();
 

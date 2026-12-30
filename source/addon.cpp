@@ -121,6 +121,8 @@ void ReShadeSetConfigArray(void *, reshade::api::effect_runtime *runtime, const 
 #include "d3d11/d3d11_impl_device.hpp"
 #include "d3d11/d3d11_impl_device_context.hpp"
 #include "d3d11/d3d11_impl_swapchain.hpp"
+#include "d3d11/d3d11_device.hpp"
+#include "d3d11/d3d11_device_context.hpp"
 #include "d3d12/d3d12_impl_device.hpp"
 #include "d3d12/d3d12_impl_command_queue.hpp"
 #include "d3d12/d3d12_impl_swapchain.hpp"
@@ -136,6 +138,7 @@ bool ReShadeCreateEffectRuntime(reshade::api::device_api api, void *opaque_devic
 
 	reshade::api::swapchain *swapchain_impl = nullptr;
 	reshade::api::command_queue *graphics_queue_impl = nullptr;
+	bool borrowed_d3d11 = false;
 
 	switch (api)
 	{
@@ -177,19 +180,32 @@ bool ReShadeCreateEffectRuntime(reshade::api::device_api api, void *opaque_devic
 				return false;
 
 			com_ptr<ID3D11DeviceContext> device_context;
-			if (opaque_command_queue != nullptr)
+			D3D11Device *existing = nullptr;
+			UINT existing_size = sizeof(existing);
+			if (SUCCEEDED(device->GetPrivateData(__uuidof(D3D11Device), &existing_size, &existing)) &&
+				existing != nullptr && existing->_immediate_context != nullptr)
 			{
-				if (FAILED(static_cast<IUnknown *>(opaque_command_queue)->QueryInterface(&device_context)))
-					return false;
+				// 游戏设备已经是 ReShade 的包装。再包一层的话，内置深度插件在 present 里找不到自己的数据。
+				swapchain_impl = new reshade::d3d11::swapchain_impl(existing, swapchain.get());
+				graphics_queue_impl = existing->_immediate_context;
+				borrowed_d3d11 = true;
 			}
 			else
 			{
-				device->GetImmediateContext(&device_context);
-			}
+				if (opaque_command_queue != nullptr)
+				{
+					if (FAILED(static_cast<IUnknown *>(opaque_command_queue)->QueryInterface(&device_context)))
+						return false;
+				}
+				else
+				{
+					device->GetImmediateContext(&device_context);
+				}
 
-			const auto device_impl = new reshade::d3d11::device_impl(device.get());
-			swapchain_impl = new reshade::d3d11::swapchain_impl(device_impl, swapchain.get());
-			graphics_queue_impl = new reshade::d3d11::device_context_impl(device_impl, device_context.get());
+				const auto device_impl = new reshade::d3d11::device_impl(device.get());
+				swapchain_impl = new reshade::d3d11::swapchain_impl(device_impl, swapchain.get());
+				graphics_queue_impl = new reshade::d3d11::device_context_impl(device_impl, device_context.get());
+			}
 		}
 		break;
 	case reshade::api::device_api::d3d12:
@@ -216,6 +232,12 @@ bool ReShadeCreateEffectRuntime(reshade::api::device_api api, void *opaque_devic
 	}
 
 	const auto runtime = new reshade::runtime(swapchain_impl, graphics_queue_impl, std::filesystem::u8path(config_path), false);
+	if (borrowed_d3d11)
+		runtime->mark_borrowed_device();
+#if RESHADE_ADDON
+	runtime->enable_app_swapchain_events();
+	reshade::invoke_addon_event<reshade::addon_event::init_swapchain>(swapchain_impl, false);
+#endif
 	if (!runtime->on_init())
 	{
 		ReShadeDestroyEffectRuntime(runtime);
@@ -235,7 +257,13 @@ void ReShadeDestroyEffectRuntime(reshade::api::effect_runtime *runtime)
 	reshade::api::swapchain *const swapchain = static_cast<reshade::runtime *>(runtime)->get_swapchain();
 	reshade::api::command_queue *const graphics_queue = runtime->get_command_queue();
 
-	static_cast<reshade::runtime *>(runtime)->on_reset();
+	auto *const app_runtime = static_cast<reshade::runtime *>(runtime);
+	const bool borrowed = app_runtime->borrowed_device();
+#if RESHADE_ADDON
+	if (app_runtime->app_swapchain_events())
+		reshade::invoke_addon_event<reshade::addon_event::destroy_swapchain>(swapchain, false);
+#endif
+	app_runtime->on_reset();
 
 	delete static_cast<reshade::runtime *>(runtime);
 
@@ -251,8 +279,11 @@ void ReShadeDestroyEffectRuntime(reshade::api::effect_runtime *runtime)
 		break;
 	case reshade::api::device_api::d3d11:
 		delete static_cast<reshade::d3d11::swapchain_impl *>(swapchain);
-		delete static_cast<reshade::d3d11::device_context_impl *>(graphics_queue);
-		delete static_cast<reshade::d3d11::device_impl *>(device);
+		if (!borrowed)
+		{
+			delete static_cast<reshade::d3d11::device_context_impl *>(graphics_queue);
+			delete static_cast<reshade::d3d11::device_impl *>(device);
+		}
 		break;
 	case reshade::api::device_api::d3d12:
 		delete static_cast<reshade::d3d12::swapchain_impl *>(swapchain);

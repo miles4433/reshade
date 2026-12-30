@@ -36,6 +36,13 @@ namespace reshade
 		void on_reset();
 		void on_present();
 
+		// Luma：手动 runtime 没有 DXGI 包装，补发 init_swapchain / present。
+		void enable_app_swapchain_events() { _app_swapchain_events = true; }
+		bool app_swapchain_events() const { return _app_swapchain_events; }
+		// 设备和上下文是游戏正在用的那套包装，销毁 runtime 时不能删。
+		void mark_borrowed_device() { _borrowed_device = true; }
+		bool borrowed_device() const { return _borrowed_device; }
+
 		uint64_t get_native() const final { return _swapchain->get_native(); }
 
 		void get_private_data(const uint8_t guid[16], uint64_t *data) const final { return _swapchain->get_private_data(guid, data); }
@@ -275,6 +282,8 @@ namespace reshade
 		api::format _back_buffer_format = api::format::unknown;
 		api::color_space _back_buffer_color_space = api::color_space::unknown;
 		bool _is_vr = false;
+		bool _app_swapchain_events = false;
+		bool _borrowed_device = false;
 
 #if RESHADE_ADDON
 		bool _is_in_present_call = false;
