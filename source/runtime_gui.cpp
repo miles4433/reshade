@@ -4890,6 +4890,8 @@ bool reshade::runtime::open_overlay(bool open, api::input_source source)
 
 	if (open)
 		_imgui_context->NavInputSource = static_cast<ImGuiInputSource>(source);
+	else
+		save_config(); // Luma：游戏退出不释放交换链时 runtime 不会析构，关闭 overlay 时补一次保存，窗口/停靠/选中页才不会丢
 
 	return true;
 }
