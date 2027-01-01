@@ -102,6 +102,50 @@ static std::string_view get_localized_annotation(T &object, const std::string_vi
 static const ImVec4 COLOR_RED = ImColor(240, 100, 100);
 static const ImVec4 COLOR_YELLOW = ImColor(204, 204, 0);
 
+// Luma 临时诊断：记录各多页签 dock 节点的选中状态，排查 overlay 关闭后页签回退问题，确认后撤掉。
+static const char *luma_diag_tab_name(ImGuiDockNode *node, ImGuiID id)
+{
+	if (id == 0)
+		return "-";
+	for (ImGuiWindow *window : node->Windows)
+		if (window->TabId == id)
+			return window->Name;
+	return "?";
+}
+static void luma_diag_log_tabs(ImGuiContext *ctx, const char *where)
+{
+	if (ctx == nullptr)
+		return;
+	ImGuiContext *const backup = ImGui::GetCurrentContext();
+	ImGui::SetCurrentContext(ctx);
+	ImGuiID seen[64];
+	int seen_count = 0;
+	for (ImGuiWindow *window : ctx->Windows)
+	{
+		ImGuiDockNode *const node = window->DockNode;
+		if (node == nullptr || node->Windows.Size <= 1)
+			continue;
+		bool already = false;
+		for (int i = 0; i < seen_count; ++i)
+			if (seen[i] == node->ID)
+			{
+				already = true;
+				break;
+			}
+		if (already)
+			continue;
+		if (seen_count < 64)
+			seen[seen_count++] = node->ID;
+		const ImGuiID bar_sel = node->TabBar != nullptr ? node->TabBar->SelectedTabId : 0;
+		reshade::log::message(reshade::log::level::info,
+			"[luma diag] %s node=0x%08X sel=0x%08X(%s) bar=%d barsel=0x%08X(%s) visible=%s windows=%d",
+			where, node->ID, node->SelectedTabId, luma_diag_tab_name(node, node->SelectedTabId),
+			node->TabBar != nullptr ? 1 : 0, bar_sel, luma_diag_tab_name(node, bar_sel),
+			node->VisibleWindow != nullptr ? node->VisibleWindow->Name : "-", node->Windows.Size);
+	}
+	ImGui::SetCurrentContext(backup);
+}
+
 void reshade::runtime::init_gui()
 {
 	// Default shortcut: Home
@@ -1294,6 +1338,21 @@ void reshade::runtime::draw_gui()
 
 	// Render ImGui widgets and windows
 	ImGui::Render();
+
+	// Luma 临时诊断：overlay 切换后的前几帧各记一次 dock 页签状态。
+	{
+		static int s_luma_last_shown = -1;
+		static int s_luma_state_frames = 0;
+		const int shown = _show_overlay ? 1 : 0;
+		if (shown != s_luma_last_shown || s_luma_state_frames < 3)
+			luma_diag_log_tabs(_imgui_context, shown ? "draw_gui shown after frame" : "draw_gui hidden after frame");
+		if (shown != s_luma_last_shown)
+		{
+			s_luma_last_shown = shown;
+			s_luma_state_frames = 0;
+		}
+		++s_luma_state_frames;
+	}
 
 	const bool block_input = _input_processing_mode != 0 && (_show_overlay || _block_input_next_frame);
 	block_mouse_input(block_input && (imgui_io.WantCaptureMouse || _input_processing_mode == 2));
@@ -4889,9 +4948,15 @@ bool reshade::runtime::open_overlay(bool open, api::input_source source)
 	_show_overlay = open;
 
 	if (open)
+	{
 		_imgui_context->NavInputSource = static_cast<ImGuiInputSource>(source);
+		luma_diag_log_tabs(_imgui_context, "open_overlay(true)");
+	}
 	else
+	{
+		luma_diag_log_tabs(_imgui_context, "open_overlay(false) before save");
 		save_config(); // Luma：游戏退出不释放交换链时 runtime 不会析构，关闭 overlay 时补一次保存，窗口/停靠/选中页才不会丢
+	}
 
 	return true;
 }
